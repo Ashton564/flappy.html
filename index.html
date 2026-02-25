@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Flappy Bird</title>
+  <style>
+    * { margin:0; padding:0; box-sizing:border-box; }
+    body {
+      background:#1a1a2e;
+      display:flex; flex-direction:column;
+      align-items:center; justify-content:center;
+      height:100vh; font-family:'Arial',sans-serif; user-select:none;
+    }
+    #game-wrapper { position:relative; }
+
+    canvas {
+      display:block; border:3px solid #e94560; border-radius:8px;
+      box-shadow:0 0 40px rgba(233,69,96,0.4);
+      transition:border-color .4s, box-shadow .4s;
+    }
+    canvas.challenge-mode { border-color:#ff6600; box-shadow:0 0 50px rgba(255,100,0,.7); }
+
+    #ui-overlay {
+      position:absolute; top:0; left:0; width:100%; height:100%;
+      display:flex; flex-direction:column; align-items:center; justify-content:center;
+      pointer-events:none;
+    }
+
+    /* ── HUD elements ── */
+    #score-display {
+      position:absolute; top:16px; left:50%; transform:translateX(-50%);
+      font-size:42px; font-weight:bold; color:#fff;
+      text-shadow:2px 2px 0 #333, 0 0 10px rgba(255,255,255,.5);
+    }
+
+    /* Survival timer — shown in both modes while playing */
+    #timer-display {
+      position:absolute; top:66px; left:50%; transform:translateX(-50%);
+      font-size:15px; font-weight:bold; color:rgba(255,255,255,.75);
+      text-shadow:1px 1px 0 #000;
+      letter-spacing:1px; white-space:nowrap;
+    }
+
+    /* Speed badge — challenge only */
+    #speed-badge {
+      position:absolute; top:90px; left:50%; transform:translateX(-50%);
+      font-size:12px; font-weight:bold; color:#ff6600;
+      text-shadow:0 0 8px rgba(255,100,0,.9);
+      letter-spacing:1px; white-space:nowrap;
+    }
+
+    /* Level-up banner */
+    #levelup-banner {
+      position:absolute; top:37%; left:50%;
+      transform:translateX(-50%) scale(.5);
+      font-size:26px; font-weight:bold; color:#ff6600;
+      text-shadow:0 0 20px rgba(255,100,0,1);
+      background:rgba(0,0,0,.65); padding:10px 28px;
+      border-radius:40px; border:2px solid #ff6600;
+      opacity:0; transition:opacity .2s,transform .2s;
+      pointer-events:none; white-space:nowrap;
+    }
+    #levelup-banner.show { opacity:1; transform:translateX(-50%) scale(1); }
+
+    /* Screens */
+    .screen {
+      display:flex; flex-direction:column; align-items:center; gap:10px;
+      background:rgba(0,0,0,.65); padding:26px 40px;
+      border-radius:16px; border:2px solid rgba(255,255,255,.15);
+      backdrop-filter:blur(4px);
+    }
+    .screen h1 { font-size:36px; color:#ffd700; text-shadow:2px 2px 0 #b8860b; letter-spacing:2px; }
+    .screen h2 { font-size:22px; color:#fff; }
+    .screen p  { font-size:14px; color:#ccc; text-align:center; max-width:230px; }
+    .score-info { font-size:18px; color:#7fff7f; font-weight:bold; }
+    .time-info  { font-size:16px; color:#7fd4ff; font-weight:bold; }
+    .best-info  { font-size:14px; color:#ffd700; }
+    .mode-label { font-size:12px; color:#aaa; letter-spacing:2px; text-transform:uppercase; }
+    .divider    { width:100%; height:1px; background:rgba(255,255,255,.15); margin:2px 0; }
+
+    .btn {
+      margin-top:2px; padding:11px 32px;
+      font-size:17px; font-weight:bold;
+      background:linear-gradient(135deg,#e94560,#c0392b);
+      color:#fff; border:none; border-radius:30px;
+      cursor:pointer; pointer-events:all;
+      transition:transform .1s,box-shadow .1s;
+      box-shadow:0 4px 15px rgba(233,69,96,.5);
+      letter-spacing:1px; width:100%;
+    }
+    .btn:hover  { transform:translateY(-2px); box-shadow:0 6px 20px rgba(233,69,96,.7); }
+    .btn:active { transform:translateY(1px); }
+    .btn-challenge { background:linear-gradient(135deg,#ff6600,#cc3300); box-shadow:0 4px 15px rgba(255,100,0,.5); }
+    .btn-challenge:hover { box-shadow:0 6px 20px rgba(255,100,0,.8); }
+    .btn-secondary { background:linear-gradient(135deg,#555,#333); box-shadow:0 4px 12px rgba(0,0,0,.4); font-size:14px; padding:9px 28px; }
+    .btn-secondary:hover { box-shadow:0 6px 16px rgba(0,0,0,.5); }
+
+    #hint {
+      position:absolute; bottom:16px; left:50%; transform:translateX(-50%);
+      font-size:13px; color:rgba(255,255,255,.4);
+      pointer-events:none; white-space:nowrap;
+    }
+    .hidden { display:none !important; }
+  </style>
+</head>
+<body>
+<div id="game-wrapper">
+  <canvas id="canvas" width="360" height="640"></canvas>
+
+  <div id="ui-overlay">
+    <div id="score-display"  class="hidden">0</div>
+    <div id="timer-display"  class="hidden">⏱ 0.00s</div>
+    <div id="speed-badge"    class="hidden"></div>
+    <div id="levelup-banner">⚡ SPEED UP!</div>
+
+    <!-- START SCREEN -->
+    <div id="start-screen" class="screen">
+      <h1>🐦 FLAPPY</h1>
+      <h1 style="margin-top:-10px">BIRD</h1>
+      <p>Press <strong>Space</strong> to flap!</p>
+
+      <button class="btn" id="start-btn">▶ NORMAL MODE</button>
+
+      <div class="divider"></div>
+
+      <button class="btn btn-challenge" id="challenge-btn">🔥 CHALLENGE MODE</button>
+      <p style="font-size:12px;color:#ff9944;margin-top:-4px;">Speed ↑ every 3 points!</p>
+
+      <div class="divider"></div>
+      <div id="start-best-normal"    class="best-info"></div>
+      <div id="start-best-challenge" class="best-info" style="color:#ff9944;"></div>
+    </div>
+
+    <!-- GAME OVER SCREEN -->
+    <div id="gameover-screen" class="screen hidden">
+      <div id="go-mode-label" class="mode-label">NORMAL MODE</div>
+      <h2>💀 GAME OVER</h2>
+      <div class="score-info"  id="final-score">Score: 0</div>
+      <div class="time-info"   id="final-time">⏱ Survived: 0.00s</div>
+      <div class="best-info"   id="best-score-el">Best Score: 0</div>
+      <div class="best-info"   id="best-time-el" style="color:#7fd4ff;">Best Time: 0.00s</div>
+      <div id="go-speed-el" class="hidden" style="font-size:13px;color:#ff9944;margin-top:-2px;"></div>
+      <button class="btn"               id="restart-btn">↩ PLAY AGAIN</button>
+      <button class="btn btn-secondary" id="menu-btn">⬅ MAIN MENU</button>
+    </div>
+  </div>
+
+  <div id="hint">Press Space to flap</div>
+</div>
+
+<script>
+  const canvas = document.getElementById('canvas');
+  const ctx    = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+
+  // DOM
+  const startScreen     = document.getElementById('start-screen');
+  const gameoverScreen  = document.getElementById('gameover-screen');
+  const scoreDisplay    = document.getElementById('score-display');
+  const timerDisplay    = document.getElementById('timer-display');
+  const speedBadge      = document.getElementById('speed-badge');
+  const levelupBanner   = document.getElementById('levelup-banner');
+  const startBtn        = document.getElementById('start-btn');
+  const challengeBtn    = document.getElementById('challenge-btn');
+  const restartBtn      = document.getElementById('restart-btn');
+  const menuBtn         = document.getElementById('menu-btn');
+  const finalScoreEl    = document.getElementById('final-score');
+  const finalTimeEl     = document.getElementById('final-time');
+  const bestScoreEl     = document.getElementById('best-score-el');
+  const bestTimeEl      = document.getElementById('best-time-el');
+  const goModeLabel     = document.getElementById('go-mode-label');
+  const goSpeedEl       = document.getElementById('go-speed-el');
+  const startBestNormal = document.getElementById('start-best-normal');
+  const startBestChall  = document.getElementById('start-best-challenge');
+
+  // Saved bests: score + survival time for each mode
+  let bestNormalScore    = parseInt(localStorage.getItem('fb_n_score')  || '0');
+  let bestNormalTime     = parseFloat(localStorage.getItem('fb_n_time') || '0');
+  let bestChallengeScore = parseInt(localStorage.getItem('fb_c_score')  || '0');
+  let bestChallengeTime  = parseFloat(localStorage.getItem('fb_c_time') || '0');
+
+  // Game state
+  let state       = 'start';
+  let score       = 0;
+  let isChallenge = false;
+
+  // Survival timer
+  let gameStartTime = 0;   // performance.now() when play started
+  let survivalTime  = 0;   // seconds survived this run
+
+  // Physics
+  const BASE_SPEED    = 1.8;
+  const BASE_INTERVAL = 3000;
+  const BASE_GAP      = 300;
+  const GRAVITY       = 0.45;
+  const FLAP_POWER    = -8.5;
+  const PIPE_WIDTH    = 58;
+
+  let pipeSpeed    = BASE_SPEED;
+  let pipeInterval = BASE_INTERVAL;
+  let pipeGap      = BASE_GAP;
+  let speedLevel   = 1;
+
+  function fmt(s) { return s.toFixed(2) + 's'; }
+
+  // Level-up banner
+  let luTimer = null;
+  function showLevelUp(lvl) {
+    levelupBanner.textContent = `⚡ LEVEL ${lvl} — FASTER!`;
+    levelupBanner.classList.add('show');
+    if (luTimer) clearTimeout(luTimer);
+    luTimer = setTimeout(() => levelupBanner.classList.remove('show'), 1500);
+  }
+
+  function applySpeedLevel(lvl) {
+    speedLevel   = lvl;
+    pipeSpeed    = BASE_SPEED    + (lvl-1)*0.35;
+    pipeInterval = BASE_INTERVAL - (lvl-1)*120;
+    pipeGap      = Math.max(185, BASE_GAP - (lvl-1)*10);
+    speedBadge.textContent = `🔥 LVL ${lvl}  ×${pipeSpeed.toFixed(2)}`;
+  }
+
+  // ── Bird ──────────────────────────────────────────────────────────────────
+  const bird = {
+    x:80, y:H/2, vy:0, w:36, h:28,
+    rotation:0, wingAngle:0, flapAnim:0,
+    reset() { this.y=H/2; this.vy=0; this.rotation=0; this.flapAnim=0; },
+    flap()  { this.vy=FLAP_POWER; this.flapAnim=8; },
+    update() {
+      this.vy+=GRAVITY; this.y+=this.vy;
+      this.rotation=Math.min(Math.max(this.vy*3.5,-30),90);
+      if(this.flapAnim>0) this.flapAnim--;
+      this.wingAngle=this.flapAnim>4?-30:(this.flapAnim>0?0:20);
+    },
+    draw() {
+      ctx.save();
+      ctx.translate(this.x,this.y);
+      ctx.rotate(this.rotation*Math.PI/180);
+      if(isChallenge){ ctx.shadowColor=`hsl(${(Date.now()/8)%360},100%,60%)`; ctx.shadowBlur=20; }
+      ctx.fillStyle='#ffd700';
+      ctx.beginPath(); ctx.ellipse(0,0,this.w/2,this.h/2,0,0,Math.PI*2); ctx.fill();
+      ctx.strokeStyle='#b8860b'; ctx.lineWidth=2; ctx.stroke(); ctx.shadowBlur=0;
+      ctx.save(); ctx.rotate(this.wingAngle*Math.PI/180);
+      ctx.fillStyle='#ffa500'; ctx.beginPath(); ctx.ellipse(-4,4,12,7,-0.3,0,Math.PI*2); ctx.fill(); ctx.restore();
+      ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(10,-5,7,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#222'; ctx.beginPath(); ctx.arc(12,-5,4,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(13,-7,1.5,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#e85d04'; ctx.beginPath(); ctx.moveTo(16,-2); ctx.lineTo(26,1); ctx.lineTo(16,4); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    },
+    get top()    { return this.y-this.h/2+4; },
+    get bottom() { return this.y+this.h/2-4; },
+    get left()   { return this.x-this.w/2+6; },
+    get right()  { return this.x+this.w/2-6; },
+  };
+
+  // ── Pipes ─────────────────────────────────────────────────────────────────
+  let pipes=[], lastPipeTime=0;
+  function spawnPipe(now) {
+    const minTop=80, maxTop=H-pipeGap-80;
+    const topH=minTop+Math.random()*(maxTop-minTop);
+    pipes.push({ x:W+PIPE_WIDTH, topH, bottomY:topH+pipeGap, passed:false });
+    lastPipeTime=now;
+  }
+
+  function drawPipe(p) {
+    const capH=24, cx=6;
+    const col=isChallenge?['#8e4a00','#d4720a','#5a2e00','#7a3d00','#2d1a00']
+                         :['#5a9e40','#7acc55','#3a7a28','#4a8e34','#2d5e1e'];
+    function strip(x,y,w,h){ const g=ctx.createLinearGradient(x,0,x+w,0); g.addColorStop(0,col[0]); g.addColorStop(0.4,col[1]); g.addColorStop(1,col[2]); ctx.fillStyle=g; ctx.fillRect(x,y,w,h); }
+    strip(p.x,0,PIPE_WIDTH,p.topH-capH);
+    ctx.fillStyle=col[3]; ctx.fillRect(p.x-cx,p.topH-capH,PIPE_WIDTH+cx*2,capH);
+    ctx.strokeStyle=col[4]; ctx.lineWidth=2; ctx.strokeRect(p.x-cx,p.topH-capH,PIPE_WIDTH+cx*2,capH);
+    strip(p.x,p.bottomY+capH,PIPE_WIDTH,H-p.bottomY-capH);
+    ctx.fillStyle=col[3]; ctx.fillRect(p.x-cx,p.bottomY,PIPE_WIDTH+cx*2,capH);
+    ctx.strokeStyle=col[4]; ctx.lineWidth=2; ctx.strokeRect(p.x-cx,p.bottomY,PIPE_WIDTH+cx*2,capH);
+  }
+
+  // ── Background ────────────────────────────────────────────────────────────
+  const GROUND_H=80;
+  let groundOffset=0;
+  const clouds=Array.from({length:5},(_,i)=>({ x:i*90+30,y:40+Math.random()*80,w:60+Math.random()*40,speed:0.3+Math.random()*0.3 }));
+
+  function drawBackground() {
+    const sky=ctx.createLinearGradient(0,0,0,H-GROUND_H);
+    if(!isChallenge){ sky.addColorStop(0,'#1a1a6e'); sky.addColorStop(.5,'#1e6eb5'); sky.addColorStop(1,'#4fc3f7'); }
+    else            { sky.addColorStop(0,'#2a0a00'); sky.addColorStop(.5,'#7a2500'); sky.addColorStop(1,'#d45500'); }
+    ctx.fillStyle=sky; ctx.fillRect(0,0,W,H-GROUND_H);
+    ctx.fillStyle=isChallenge?'rgba(255,200,130,.65)':'rgba(255,255,255,.85)';
+    clouds.forEach(c=>{
+      ctx.beginPath();
+      ctx.arc(c.x,c.y,c.w*.28,0,Math.PI*2); ctx.arc(c.x+c.w*.2,c.y-c.w*.12,c.w*.22,0,Math.PI*2);
+      ctx.arc(c.x+c.w*.4,c.y,c.w*.25,0,Math.PI*2); ctx.arc(c.x+c.w*.6,c.y+c.w*.05,c.w*.2,0,Math.PI*2);
+      ctx.fill();
+    });
+  }
+
+  function drawGround() {
+    const g=ctx.createLinearGradient(0,H-GROUND_H,0,H);
+    if(!isChallenge){ g.addColorStop(0,'#5d8a3c'); g.addColorStop(.2,'#4a7a2c'); g.addColorStop(1,'#3a5e1f'); }
+    else            { g.addColorStop(0,'#5a2e00'); g.addColorStop(.2,'#3a1e00'); g.addColorStop(1,'#1a0e00'); }
+    ctx.fillStyle=g; ctx.fillRect(0,H-GROUND_H,W,GROUND_H);
+    ctx.fillStyle=isChallenge?'#cc5500':'#7acc55'; ctx.fillRect(0,H-GROUND_H,W,12);
+    ctx.fillStyle='rgba(0,0,0,.08)';
+    for(let x=-60+(groundOffset%60);x<W;x+=60) ctx.fillRect(x,H-GROUND_H+15,30,GROUND_H-15);
+  }
+
+  function updateBackground() {
+    const r=pipeSpeed/BASE_SPEED;
+    clouds.forEach(c=>{ c.x-=c.speed*r; if(c.x+c.w<0) c.x=W+c.w; });
+    groundOffset+=pipeSpeed;
+  }
+
+  // ── Particles ─────────────────────────────────────────────────────────────
+  let particles=[];
+  function spawnParticles(x,y) {
+    const colors=isChallenge?['#ff6600','#ff3300','#ffaa00','#fff']:['#ffd700','#ff6b6b','#fff','#ffa500'];
+    for(let i=0;i<16;i++){
+      const a=Math.random()*Math.PI*2,s=2+Math.random()*5;
+      particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:1,color:colors[Math.floor(Math.random()*4)],r:3+Math.random()*5});
+    }
+  }
+  function updateParticles() {
+    particles=particles.filter(p=>p.life>0);
+    particles.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.vy+=.15;p.life-=.035;p.r*=.97;});
+  }
+  function drawParticles() {
+    particles.forEach(p=>{ ctx.globalAlpha=p.life; ctx.fillStyle=p.color; ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.fill(); });
+    ctx.globalAlpha=1;
+  }
+
+  // ── Collision ─────────────────────────────────────────────────────────────
+  function checkCollision() {
+    if(bird.top<=0||bird.bottom>=H-GROUND_H) return true;
+    for(const p of pipes)
+      if(bird.right>p.x-4&&bird.left<p.x+PIPE_WIDTH+4&&(bird.top<p.topH||bird.bottom>p.bottomY)) return true;
+    return false;
+  }
+
+  // ── Score ─────────────────────────────────────────────────────────────────
+  let flashTimer=0;
+  function updateScore(now) {
+    pipes.forEach(p=>{
+      if(!p.passed&&p.x+PIPE_WIDTH<bird.x){
+        p.passed=true; score++; scoreDisplay.textContent=score; flashTimer=8;
+        if(isChallenge){
+          const lvl=Math.floor(score/3)+1;
+          if(lvl>speedLevel){ applySpeedLevel(lvl); showLevelUp(lvl); lastPipeTime=now; }
+        }
+      }
+    });
+  }
+
+  // ── Main loop ─────────────────────────────────────────────────────────────
+  function loop(now) {
+    requestAnimationFrame(loop);
+    ctx.clearRect(0,0,W,H);
+    drawBackground();
+
+    if(state==='playing'){
+      // Update survival timer
+      survivalTime=(now-gameStartTime)/1000;
+      timerDisplay.textContent=`⏱ ${fmt(survivalTime)}`;
+
+      if(now-lastPipeTime>pipeInterval) spawnPipe(now);
+      bird.update();
+      updateBackground();
+      pipes.forEach(p=>p.x-=pipeSpeed);
+      pipes=pipes.filter(p=>p.x+PIPE_WIDTH>-10);
+      updateScore(now);
+      updateParticles();
+
+      if(checkCollision()){ spawnParticles(bird.x,bird.y); die(); }
+
+      if(flashTimer>0){ flashTimer--; ctx.fillStyle='rgba(255,255,255,.10)'; ctx.fillRect(0,0,W,H); }
+    } else {
+      bird.y=H/2+Math.sin(now/500)*10;
+      updateBackground();
+      updateParticles();
+    }
+
+    pipes.forEach(drawPipe);
+    drawGround();
+    bird.draw();
+    drawParticles();
+  }
+
+  // ── Start / Die / Menu ────────────────────────────────────────────────────
+  function startGame(challenge) {
+    isChallenge  = challenge;
+    score        = 0;
+    pipes        = [];
+    particles    = [];
+    groundOffset = 0;
+    flashTimer   = 0;
+    speedLevel   = 1;
+    pipeSpeed    = BASE_SPEED;
+    pipeInterval = BASE_INTERVAL;
+    pipeGap      = BASE_GAP;
+    survivalTime = 0;
+    gameStartTime= performance.now();
+    lastPipeTime = performance.now() - BASE_INTERVAL + 1000;
+    bird.reset();
+
+    canvas.className = challenge ? 'challenge-mode' : '';
+    scoreDisplay.textContent = '0';
+    timerDisplay.textContent = '⏱ 0.00s';
+    startScreen.classList.add('hidden');
+    gameoverScreen.classList.add('hidden');
+    scoreDisplay.classList.remove('hidden');
+    timerDisplay.classList.remove('hidden');
+
+    if(challenge){
+      speedBadge.textContent='🔥 LVL 1  ×1.80';
+      speedBadge.classList.remove('hidden');
+    } else {
+      speedBadge.classList.add('hidden');
+    }
+
+    state='playing';
+  }
+
+  function die() {
+    state='dead';
+    scoreDisplay.classList.add('hidden');
+    timerDisplay.classList.add('hidden');
+    speedBadge.classList.add('hidden');
+    levelupBanner.classList.remove('show');
+
+    finalScoreEl.textContent = `Score: ${score}`;
+    finalTimeEl.textContent  = `⏱ Survived: ${fmt(survivalTime)}`;
+
+    if(isChallenge){
+      goModeLabel.textContent='🔥 CHALLENGE MODE';
+      goModeLabel.style.color='#ff9944';
+      if(score>bestChallengeScore){ bestChallengeScore=score; localStorage.setItem('fb_c_score',bestChallengeScore); }
+      if(survivalTime>bestChallengeTime){ bestChallengeTime=survivalTime; localStorage.setItem('fb_c_time',bestChallengeTime.toFixed(3)); }
+      bestScoreEl.textContent='Best Score: '+bestChallengeScore;
+      bestScoreEl.style.color='#ff9944';
+      bestTimeEl.textContent='Best Time: '+fmt(bestChallengeTime);
+      goSpeedEl.textContent=`Max level reached: ${speedLevel} 🔥`;
+      goSpeedEl.classList.remove('hidden');
+      restartBtn.className='btn btn-challenge';
+    } else {
+      goModeLabel.textContent='▶ NORMAL MODE';
+      goModeLabel.style.color='#aaa';
+      if(score>bestNormalScore){ bestNormalScore=score; localStorage.setItem('fb_n_score',bestNormalScore); }
+      if(survivalTime>bestNormalTime){ bestNormalTime=survivalTime; localStorage.setItem('fb_n_time',bestNormalTime.toFixed(3)); }
+      bestScoreEl.textContent='Best Score: '+bestNormalScore;
+      bestScoreEl.style.color='#ffd700';
+      bestTimeEl.textContent='Best Time: '+fmt(bestNormalTime);
+      goSpeedEl.classList.add('hidden');
+      restartBtn.className='btn';
+    }
+
+    setTimeout(()=>gameoverScreen.classList.remove('hidden'),600);
+  }
+
+  function showMenu() {
+    state='start';
+    gameoverScreen.classList.add('hidden');
+    startScreen.classList.remove('hidden');
+    canvas.className='';
+    pipes=[]; bird.reset();
+    refreshStartBests();
+  }
+
+  function refreshStartBests() {
+    startBestNormal.textContent = (bestNormalScore>0||bestNormalTime>0)
+      ? `Normal — Best: ${bestNormalScore} pts · ${fmt(bestNormalTime)}` : '';
+    startBestChall.textContent  = (bestChallengeScore>0||bestChallengeTime>0)
+      ? `🔥 Challenge — Best: ${bestChallengeScore} pts · ${fmt(bestChallengeTime)}` : '';
+  }
+
+  // ── Input ─────────────────────────────────────────────────────────────────
+  document.addEventListener('keydown', e=>{
+    if(e.code==='Space'){ e.preventDefault(); if(state==='playing') bird.flap(); }
+  });
+  startBtn.addEventListener('click',     e=>{ e.stopPropagation(); startGame(false); });
+  challengeBtn.addEventListener('click', e=>{ e.stopPropagation(); startGame(true);  });
+  restartBtn.addEventListener('click',   e=>{ e.stopPropagation(); startGame(isChallenge); });
+  menuBtn.addEventListener('click',      e=>{ e.stopPropagation(); showMenu(); });
+
+  // ── Init ──────────────────────────────────────────────────────────────────
+  refreshStartBests();
+  requestAnimationFrame(loop);
+</script>
+</body>
+</html>
