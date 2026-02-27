@@ -366,11 +366,21 @@
     ctx.globalAlpha=1;
   }
 
-  // ── Collision ─────────────────────────────────────────────────────────────
+  // ── Collision — swept multi-step to prevent tunneling at high speeds ───────
   function checkCollision() {
     if(bird.top<=0||bird.bottom>=H-GROUND_H) return true;
-    for(const p of pipes)
-      if(bird.right>p.x-4&&bird.left<p.x+PIPE_WIDTH+4&&(bird.top<p.topH||bird.bottom>p.bottomY)) return true;
+    // Sub-step the pipe movement: check several intermediate positions per frame
+    const steps = Math.max(1, Math.ceil(pipeSpeed / 4));
+    for(const p of pipes){
+      for(let s=0;s<=steps;s++){
+        const px = p.x + (pipeSpeed * (s/steps)); // pipe position going backwards
+        const pLeft  = px - 4;
+        const pRight = px + PIPE_WIDTH + 4;
+        if(bird.right > pLeft && bird.left < pRight){
+          if(bird.top < p.topH || bird.bottom > p.bottomY) return true;
+        }
+      }
+    }
     return false;
   }
 
