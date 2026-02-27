@@ -20,6 +20,8 @@
       transition:border-color .4s, box-shadow .4s;
     }
     canvas.challenge-mode { border-color:#ff6600; box-shadow:0 0 50px rgba(255,100,0,.7); }
+    canvas.insane-mode    { border-color:#cc00ff; box-shadow:0 0 60px rgba(180,0,255,.9); animation: pulse-border 0.6s infinite alternate; }
+    @keyframes pulse-border { from { box-shadow:0 0 40px rgba(180,0,255,.6); } to { box-shadow:0 0 80px rgba(255,0,255,1); } }
 
     #ui-overlay {
       position:absolute; top:0; left:0; width:100%; height:100%;
@@ -50,18 +52,7 @@
       letter-spacing:1px; white-space:nowrap;
     }
 
-    /* Level-up banner */
-    #levelup-banner {
-      position:absolute; top:37%; left:50%;
-      transform:translateX(-50%) scale(.5);
-      font-size:26px; font-weight:bold; color:#ff6600;
-      text-shadow:0 0 20px rgba(255,100,0,1);
-      background:rgba(0,0,0,.65); padding:10px 28px;
-      border-radius:40px; border:2px solid #ff6600;
-      opacity:0; transition:opacity .2s,transform .2s;
-      pointer-events:none; white-space:nowrap;
-    }
-    #levelup-banner.show { opacity:1; transform:translateX(-50%) scale(1); }
+
 
     /* Screens */
     .screen {
@@ -93,6 +84,8 @@
     .btn:active { transform:translateY(1px); }
     .btn-challenge { background:linear-gradient(135deg,#ff6600,#cc3300); box-shadow:0 4px 15px rgba(255,100,0,.5); }
     .btn-challenge:hover { box-shadow:0 6px 20px rgba(255,100,0,.8); }
+    .btn-insane { background:linear-gradient(135deg,#cc00ff,#6600cc); box-shadow:0 4px 15px rgba(180,0,255,.6); }
+    .btn-insane:hover { box-shadow:0 6px 20px rgba(255,0,255,.9); }
     .btn-secondary { background:linear-gradient(135deg,#555,#333); box-shadow:0 4px 12px rgba(0,0,0,.4); font-size:14px; padding:9px 28px; }
     .btn-secondary:hover { box-shadow:0 6px 16px rgba(0,0,0,.5); }
 
@@ -106,13 +99,13 @@
 </head>
 <body>
 <div id="game-wrapper">
-  <canvas id="canvas" width="360" height="640"></canvas>
+  <canvas id="canvas" width="420" height="740"></canvas>
 
   <div id="ui-overlay">
     <div id="score-display"  class="hidden">0</div>
     <div id="timer-display"  class="hidden">⏱ 0.00s</div>
     <div id="speed-badge"    class="hidden"></div>
-    <div id="levelup-banner">⚡ SPEED UP!</div>
+
 
     <!-- START SCREEN -->
     <div id="start-screen" class="screen">
@@ -128,8 +121,14 @@
       <p style="font-size:12px;color:#ff9944;margin-top:-4px;">Speed ↑ every 3 points!</p>
 
       <div class="divider"></div>
+
+      <button class="btn btn-insane" id="insane-btn">💀 INSANE MODE</button>
+      <p style="font-size:12px;color:#dd88ff;margin-top:-4px;">Always fast · keeps getting faster!</p>
+
+      <div class="divider"></div>
       <div id="start-best-normal"    class="best-info"></div>
       <div id="start-best-challenge" class="best-info" style="color:#ff9944;"></div>
+      <div id="start-best-insane"    class="best-info" style="color:#dd88ff;"></div>
     </div>
 
     <!-- GAME OVER SCREEN -->
@@ -160,7 +159,7 @@
   const scoreDisplay    = document.getElementById('score-display');
   const timerDisplay    = document.getElementById('timer-display');
   const speedBadge      = document.getElementById('speed-badge');
-  const levelupBanner   = document.getElementById('levelup-banner');
+  const levelupBanner   = { classList: { remove: ()=>{}, add: ()=>{} } }; // stub
   const startBtn        = document.getElementById('start-btn');
   const challengeBtn    = document.getElementById('challenge-btn');
   const restartBtn      = document.getElementById('restart-btn');
@@ -173,17 +172,21 @@
   const goSpeedEl       = document.getElementById('go-speed-el');
   const startBestNormal = document.getElementById('start-best-normal');
   const startBestChall  = document.getElementById('start-best-challenge');
+  const startBestInsane = document.getElementById('start-best-insane');
 
   // Saved bests: score + survival time for each mode
   let bestNormalScore    = parseInt(localStorage.getItem('fb_n_score')  || '0');
   let bestNormalTime     = parseFloat(localStorage.getItem('fb_n_time') || '0');
   let bestChallengeScore = parseInt(localStorage.getItem('fb_c_score')  || '0');
   let bestChallengeTime  = parseFloat(localStorage.getItem('fb_c_time') || '0');
+  let bestInsaneScore    = parseInt(localStorage.getItem('fb_i_score')  || '0');
+  let bestInsaneTime     = parseFloat(localStorage.getItem('fb_i_time') || '0');
 
   // Game state
   let state       = 'start';
   let score       = 0;
   let isChallenge = false;
+  let isInsane    = false;
 
   // Survival timer
   let gameStartTime = 0;   // performance.now() when play started
@@ -191,34 +194,63 @@
 
   // Physics
   const BASE_SPEED    = 1.8;
-  const BASE_INTERVAL = 3000;
-  const BASE_GAP      = 300;
+  const BASE_INTERVAL = 2000;
+  const BASE_GAP      = 220;
   const GRAVITY       = 0.45;
   const FLAP_POWER    = -8.5;
   const PIPE_WIDTH    = 58;
 
-  let pipeSpeed    = BASE_SPEED;
+  // Insane mode constants
+  const INSANE_START_SPEED = 5.0;
+  const INSANE_INTERVAL    = 2400;
+  const INSANE_GAP         = 290;
+  const INSANE_ACCEL       = 3.0;   // speed added every 0.5 seconds
+  let lastInsaneAccelTime  = 0;
+
+  let pipeSpeed    = BASE_SPEED;   // actual rendered speed (lerped toward target)
+  let targetSpeed  = BASE_SPEED;   // desired speed
+  let baseSpeed    = BASE_SPEED;   // speed without surge
   let pipeInterval = BASE_INTERVAL;
   let pipeGap      = BASE_GAP;
   let speedLevel   = 1;
 
-  function fmt(s) { return s.toFixed(2) + 's'; }
+  // Random surge system
+  let surgeActive   = false;
+  let surgeEndTime  = 0;
+  let nextSurgeTime = 0;
+  const SURGE_BOOST     = 0.5;   // flat speed added permanently each surge
+  const SURGE_DURATION  = 2200;  // ms the surge lasts
+  const SURGE_MIN_GAP   = 5000;  // ms between surges (min)
+  const SURGE_MAX_GAP   = 11000; // ms between surges (max)
 
-  // Level-up banner
-  let luTimer = null;
-  function showLevelUp(lvl) {
-    levelupBanner.textContent = `⚡ LEVEL ${lvl} — FASTER!`;
-    levelupBanner.classList.add('show');
-    if (luTimer) clearTimeout(luTimer);
-    luTimer = setTimeout(() => levelupBanner.classList.remove('show'), 1500);
+  function scheduleNextSurge(now) {
+    nextSurgeTime = now + SURGE_MIN_GAP + Math.random() * (SURGE_MAX_GAP - SURGE_MIN_GAP);
   }
+
+  function updateSurge(now) {
+    if (!surgeActive && now >= nextSurgeTime) {
+      surgeActive = true;
+      surgeEndTime = now + SURGE_DURATION;
+      baseSpeed = baseSpeed + SURGE_BOOST;
+      targetSpeed = baseSpeed;
+      scheduleNextSurge(now);
+    }
+    if (surgeActive && now >= surgeEndTime) {
+      surgeActive = false;
+    }
+    // Smooth lerp: fast ramp (0.18 per frame ~60fps)
+    pipeSpeed += (targetSpeed - pipeSpeed) * 0.18;
+  }
+
+  function fmt(s) { return s.toFixed(2) + 's'; }
 
   function applySpeedLevel(lvl) {
     speedLevel   = lvl;
-    pipeSpeed    = BASE_SPEED    + (lvl-1)*0.35;
+    baseSpeed    = BASE_SPEED    + (lvl-1)*0.35;
+    targetSpeed  = surgeActive ? baseSpeed * SURGE_BOOST : baseSpeed;
     pipeInterval = BASE_INTERVAL - (lvl-1)*120;
     pipeGap      = Math.max(185, BASE_GAP - (lvl-1)*10);
-    speedBadge.textContent = `🔥 LVL ${lvl}  ×${pipeSpeed.toFixed(2)}`;
+    speedBadge.textContent = `🔥 LVL ${lvl}  ×${baseSpeed.toFixed(2)}`;
   }
 
   // ── Bird ──────────────────────────────────────────────────────────────────
@@ -238,6 +270,7 @@
       ctx.translate(this.x,this.y);
       ctx.rotate(this.rotation*Math.PI/180);
       if(isChallenge){ ctx.shadowColor=`hsl(${(Date.now()/8)%360},100%,60%)`; ctx.shadowBlur=20; }
+      if(isInsane)   { ctx.shadowColor=`hsl(${280+(Date.now()/5)%80},100%,65%)`; ctx.shadowBlur=25; }
       ctx.fillStyle='#ffd700';
       ctx.beginPath(); ctx.ellipse(0,0,this.w/2,this.h/2,0,0,Math.PI*2); ctx.fill();
       ctx.strokeStyle='#b8860b'; ctx.lineWidth=2; ctx.stroke(); ctx.shadowBlur=0;
@@ -266,8 +299,9 @@
 
   function drawPipe(p) {
     const capH=24, cx=6;
-    const col=isChallenge?['#8e4a00','#d4720a','#5a2e00','#7a3d00','#2d1a00']
-                         :['#5a9e40','#7acc55','#3a7a28','#4a8e34','#2d5e1e'];
+    const col=isInsane    ?['#440066','#aa00ff','#220044','#660099','#110033']
+             :isChallenge ?['#8e4a00','#d4720a','#5a2e00','#7a3d00','#2d1a00']
+                          :['#5a9e40','#7acc55','#3a7a28','#4a8e34','#2d5e1e'];
     function strip(x,y,w,h){ const g=ctx.createLinearGradient(x,0,x+w,0); g.addColorStop(0,col[0]); g.addColorStop(0.4,col[1]); g.addColorStop(1,col[2]); ctx.fillStyle=g; ctx.fillRect(x,y,w,h); }
     strip(p.x,0,PIPE_WIDTH,p.topH-capH);
     ctx.fillStyle=col[3]; ctx.fillRect(p.x-cx,p.topH-capH,PIPE_WIDTH+cx*2,capH);
@@ -284,10 +318,11 @@
 
   function drawBackground() {
     const sky=ctx.createLinearGradient(0,0,0,H-GROUND_H);
-    if(!isChallenge){ sky.addColorStop(0,'#1a1a6e'); sky.addColorStop(.5,'#1e6eb5'); sky.addColorStop(1,'#4fc3f7'); }
-    else            { sky.addColorStop(0,'#2a0a00'); sky.addColorStop(.5,'#7a2500'); sky.addColorStop(1,'#d45500'); }
+    if(isInsane)        { sky.addColorStop(0,'#0d0020'); sky.addColorStop(.5,'#2a0050'); sky.addColorStop(1,'#6600aa'); }
+    else if(!isChallenge){ sky.addColorStop(0,'#1a1a6e'); sky.addColorStop(.5,'#1e6eb5'); sky.addColorStop(1,'#4fc3f7'); }
+    else                { sky.addColorStop(0,'#2a0a00'); sky.addColorStop(.5,'#7a2500'); sky.addColorStop(1,'#d45500'); }
     ctx.fillStyle=sky; ctx.fillRect(0,0,W,H-GROUND_H);
-    ctx.fillStyle=isChallenge?'rgba(255,200,130,.65)':'rgba(255,255,255,.85)';
+    ctx.fillStyle=isInsane?'rgba(200,150,255,.5)':isChallenge?'rgba(255,200,130,.65)':'rgba(255,255,255,.85)';
     clouds.forEach(c=>{
       ctx.beginPath();
       ctx.arc(c.x,c.y,c.w*.28,0,Math.PI*2); ctx.arc(c.x+c.w*.2,c.y-c.w*.12,c.w*.22,0,Math.PI*2);
@@ -298,10 +333,11 @@
 
   function drawGround() {
     const g=ctx.createLinearGradient(0,H-GROUND_H,0,H);
-    if(!isChallenge){ g.addColorStop(0,'#5d8a3c'); g.addColorStop(.2,'#4a7a2c'); g.addColorStop(1,'#3a5e1f'); }
-    else            { g.addColorStop(0,'#5a2e00'); g.addColorStop(.2,'#3a1e00'); g.addColorStop(1,'#1a0e00'); }
+    if(isInsane)        { g.addColorStop(0,'#220033'); g.addColorStop(.2,'#110022'); g.addColorStop(1,'#080010'); }
+    else if(!isChallenge){ g.addColorStop(0,'#5d8a3c'); g.addColorStop(.2,'#4a7a2c'); g.addColorStop(1,'#3a5e1f'); }
+    else                { g.addColorStop(0,'#5a2e00'); g.addColorStop(.2,'#3a1e00'); g.addColorStop(1,'#1a0e00'); }
     ctx.fillStyle=g; ctx.fillRect(0,H-GROUND_H,W,GROUND_H);
-    ctx.fillStyle=isChallenge?'#cc5500':'#7acc55'; ctx.fillRect(0,H-GROUND_H,W,12);
+    ctx.fillStyle=isInsane?'#9900cc':isChallenge?'#cc5500':'#7acc55'; ctx.fillRect(0,H-GROUND_H,W,12);
     ctx.fillStyle='rgba(0,0,0,.08)';
     for(let x=-60+(groundOffset%60);x<W;x+=60) ctx.fillRect(x,H-GROUND_H+15,30,GROUND_H-15);
   }
@@ -346,7 +382,7 @@
         p.passed=true; score++; scoreDisplay.textContent=score; flashTimer=8;
         if(isChallenge){
           const lvl=Math.floor(score/3)+1;
-          if(lvl>speedLevel){ applySpeedLevel(lvl); showLevelUp(lvl); lastPipeTime=now; }
+          if(lvl>speedLevel){ applySpeedLevel(lvl); lastPipeTime=now; }
         }
       }
     });
@@ -363,6 +399,10 @@
       survivalTime=(now-gameStartTime)/1000;
       timerDisplay.textContent=`⏱ ${fmt(survivalTime)}`;
 
+      updateSurge(now);
+      if(isInsane && now - lastInsaneAccelTime > 500){ baseSpeed += INSANE_ACCEL; targetSpeed = baseSpeed; lastInsaneAccelTime = now; }
+      // Always update speed badge while playing
+      speedBadge.textContent = isInsane ? `💀 ×${pipeSpeed.toFixed(2)}` : isChallenge ? `🔥 LVL ${speedLevel}  ×${pipeSpeed.toFixed(2)}` : `×${pipeSpeed.toFixed(2)}`;
       if(now-lastPipeTime>pipeInterval) spawnPipe(now);
       bird.update();
       updateBackground();
@@ -387,23 +427,39 @@
   }
 
   // ── Start / Die / Menu ────────────────────────────────────────────────────
-  function startGame(challenge) {
-    isChallenge  = challenge;
+  function startGame(mode) {
+    isChallenge  = mode === 'challenge';
+    isInsane     = mode === 'insane';
     score        = 0;
     pipes        = [];
     particles    = [];
     groundOffset = 0;
     flashTimer   = 0;
     speedLevel   = 1;
-    pipeSpeed    = BASE_SPEED;
-    pipeInterval = BASE_INTERVAL;
-    pipeGap      = BASE_GAP;
+    surgeActive  = false;
+
+    if(isInsane){
+      pipeSpeed    = INSANE_START_SPEED;
+      baseSpeed    = INSANE_START_SPEED;
+      targetSpeed  = INSANE_START_SPEED;
+      pipeInterval = INSANE_INTERVAL;
+      pipeGap      = INSANE_GAP;
+    } else {
+      pipeSpeed    = BASE_SPEED;
+      baseSpeed    = BASE_SPEED;
+      targetSpeed  = BASE_SPEED;
+      pipeInterval = BASE_INTERVAL;
+      pipeGap      = BASE_GAP;
+    }
+
+    lastInsaneAccelTime = performance.now();
+    scheduleNextSurge(performance.now());
     survivalTime = 0;
     gameStartTime= performance.now();
-    lastPipeTime = performance.now() - BASE_INTERVAL + 1000;
+    lastPipeTime = performance.now() - (isInsane ? INSANE_INTERVAL : BASE_INTERVAL) + 1000;
     bird.reset();
 
-    canvas.className = challenge ? 'challenge-mode' : '';
+    canvas.className = isInsane ? 'insane-mode' : isChallenge ? 'challenge-mode' : '';
     scoreDisplay.textContent = '0';
     timerDisplay.textContent = '⏱ 0.00s';
     startScreen.classList.add('hidden');
@@ -411,12 +467,9 @@
     scoreDisplay.classList.remove('hidden');
     timerDisplay.classList.remove('hidden');
 
-    if(challenge){
-      speedBadge.textContent='🔥 LVL 1  ×1.80';
-      speedBadge.classList.remove('hidden');
-    } else {
-      speedBadge.classList.add('hidden');
-    }
+    speedBadge.textContent = isInsane ? `💀 ×${pipeSpeed.toFixed(2)}` : isChallenge ? `🔥 LVL 1  ×1.80` : `×${pipeSpeed.toFixed(2)}`;
+    speedBadge.style.color = isInsane ? '#dd88ff' : isChallenge ? '#ff6600' : 'rgba(255,255,255,0.6)';
+    speedBadge.classList.remove('hidden');
 
     state='playing';
   }
@@ -431,7 +484,18 @@
     finalScoreEl.textContent = `Score: ${score}`;
     finalTimeEl.textContent  = `⏱ Survived: ${fmt(survivalTime)}`;
 
-    if(isChallenge){
+    if(isInsane){
+      goModeLabel.textContent='💀 INSANE MODE';
+      goModeLabel.style.color='#dd88ff';
+      if(score>bestInsaneScore){ bestInsaneScore=score; localStorage.setItem('fb_i_score',bestInsaneScore); }
+      if(survivalTime>bestInsaneTime){ bestInsaneTime=survivalTime; localStorage.setItem('fb_i_time',bestInsaneTime.toFixed(3)); }
+      bestScoreEl.textContent='Best Score: '+bestInsaneScore;
+      bestScoreEl.style.color='#dd88ff';
+      bestTimeEl.textContent='Best Time: '+fmt(bestInsaneTime);
+      goSpeedEl.textContent=`Final speed: ×${pipeSpeed.toFixed(2)} 💀`;
+      goSpeedEl.classList.remove('hidden');
+      restartBtn.className='btn btn-insane';
+    } else if(isChallenge){
       goModeLabel.textContent='🔥 CHALLENGE MODE';
       goModeLabel.style.color='#ff9944';
       if(score>bestChallengeScore){ bestChallengeScore=score; localStorage.setItem('fb_c_score',bestChallengeScore); }
@@ -471,15 +535,20 @@
       ? `Normal — Best: ${bestNormalScore} pts · ${fmt(bestNormalTime)}` : '';
     startBestChall.textContent  = (bestChallengeScore>0||bestChallengeTime>0)
       ? `🔥 Challenge — Best: ${bestChallengeScore} pts · ${fmt(bestChallengeTime)}` : '';
+    startBestInsane.textContent = (bestInsaneScore>0||bestInsaneTime>0)
+      ? `💀 Insane — Best: ${bestInsaneScore} pts · ${fmt(bestInsaneTime)}` : '';
   }
 
   // ── Input ─────────────────────────────────────────────────────────────────
+  const insaneBtn = document.getElementById('insane-btn');
+
   document.addEventListener('keydown', e=>{
     if(e.code==='Space'){ e.preventDefault(); if(state==='playing') bird.flap(); }
   });
-  startBtn.addEventListener('click',     e=>{ e.stopPropagation(); startGame(false); });
-  challengeBtn.addEventListener('click', e=>{ e.stopPropagation(); startGame(true);  });
-  restartBtn.addEventListener('click',   e=>{ e.stopPropagation(); startGame(isChallenge); });
+  startBtn.addEventListener('click',     e=>{ e.stopPropagation(); startGame('normal'); });
+  challengeBtn.addEventListener('click', e=>{ e.stopPropagation(); startGame('challenge'); });
+  insaneBtn.addEventListener('click',    e=>{ e.stopPropagation(); startGame('insane'); });
+  restartBtn.addEventListener('click',   e=>{ e.stopPropagation(); startGame(isInsane?'insane':isChallenge?'challenge':'normal'); });
   menuBtn.addEventListener('click',      e=>{ e.stopPropagation(); showMenu(); });
 
   // ── Init ──────────────────────────────────────────────────────────────────
